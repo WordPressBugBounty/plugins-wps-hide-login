@@ -709,6 +709,26 @@ class Plugin {
 		return $url;
 	}
 
+	/**
+	 * Is the current request a logged-out request on an admin endpoint
+	 * (admin-post.php, admin-ajax.php or any other wp-admin script)?
+	 *
+	 * @return bool
+	 */
+	private function is_logged_out_admin_request() {
+		global $pagenow;
+
+		if ( is_user_logged_in() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+			return false;
+		}
+
+		$is_admin_request = is_admin()
+		                    || ( defined( 'DOING_AJAX' ) && DOING_AJAX )
+		                    || in_array( $pagenow, array( 'admin-post.php', 'admin-ajax.php' ), true );
+
+		return (bool) apply_filters( 'wps_hide_login_is_logged_out_admin_request', $is_admin_request );
+	}
+
 	public function welcome_email( $value ) {
 		return $value = str_replace( 'wp-login.php', trailingslashit( get_site_option( 'whl_page', 'login' ) ), $value );
 	}
@@ -769,6 +789,18 @@ class Plugin {
 	public function login_url( $login_url, $redirect, $force_reauth ) {
 		if ( is_404() ) {
 			return '#';
+		}
+
+		/*
+		 * auth_redirect() for a logged-out visitor calls wp_login_url( $redirect, true ).
+		 * In the admin context, every logged-out request that is not caught by wp_loaded()
+		 * (admin-post.php, admin-ajax.php, ...) must never be redirected to the secret
+		 * login slug: send it to the 404 decoy instead. This covers core pages hooked on
+		 * admin_init (Fonts, Connectors in WP 7.2) and any third-party admin_init callback.
+		 */
+		if ( true === $force_reauth && $this->is_logged_out_admin_request() ) {
+			wp_safe_redirect( $this->new_redirect_url() );
+			die();
 		}
 
 		if ( $force_reauth === false ) {
